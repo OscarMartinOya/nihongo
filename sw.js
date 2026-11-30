@@ -1,7 +1,7 @@
 /* Service worker: la app funciona sin conexión. Sube VERSION al publicar cambios.
    Los audios van en su propia caché (AUDIO_CACHE): su nombre de archivo depende del texto, así que
    no hace falta volver a descargarlos en cada versión. Súbela solo si se regeneran con otra voz. */
-const VERSION = 'nihongo-v5';
+const VERSION = 'nihongo-v6';
 const AUDIO_CACHE = 'nihongo-audio-v1';
 const ASSETS = ['./', 'index.html', 'styles.css', 'data.js', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',

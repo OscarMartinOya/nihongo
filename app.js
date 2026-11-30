@@ -1,5 +1,5 @@
 'use strict';
-/* global KANA_BASE, KATA_NOTES, KATA_EXT, PHRASE_UNITS, VOCAB_UNITS, KANJI_UNITS, PATH */
+/* global KANA_BASE, KATA_NOTES, KATA_EXT, PHRASE_UNITS, VOCAB_UNITS, KANJI_UNITS, SITUATIONS, PATH */
 
 /* ---------- utilidades ---------- */
 const $ = (s, el = document) => el.querySelector(s);
@@ -69,6 +69,25 @@ KANJI_UNITS.forEach((u) => {
     ITEMS[id] = { id, kind: 'kanji', jp: r[0], kana: r[1], ro: r[2], es: r[3], note: r[4] || '', unit: u.id };
     UNITS[u.id].items.push(id);
   });
+});
+/* Situaciones: cada escena es una unidad con sus frases nuevas; las líneas '@id' reutilizan frases
+   del curso. SITS guarda el guion completo, en orden, para la vista de Frases. */
+const SITS = SITUATIONS.map((s) => {
+  const unit = UNITS[s.id] = { id: s.id, sec: 'Frases', cat: s.cat, t: s.t, n: s.n, sit: true, items: [] };
+  const script = [];
+  s.lines.forEach((r, i) => {
+    const role = r[0] === 'oir' ? 'hear' : 'say';
+    if (r[1].startsWith('@')) {
+      const ref = r[1].slice(1);
+      if (ITEMS[ref]) script.push({ role, id: ref }); else console.warn('Frase no encontrada:', ref);
+      return;
+    }
+    const id = s.id + ':' + i;
+    ITEMS[id] = { id, kind: 'phrase', role, jp: r[1], kana: r[2] || '', ro: r[3], es: r[4], note: r[5] || '', unit: s.id };
+    unit.items.push(id);
+    script.push({ role, id });
+  });
+  return { id: s.id, name: s.name, ico: s.ico, d: s.d, n: s.n, script };
 });
 const PATH_OK = PATH.filter((u) => UNITS[u]);
 const ALL_IDS = PATH_OK.flatMap((u) => UNITS[u].items);
@@ -253,6 +272,7 @@ const level = (id) => { const st = S.items[id]; return !st ? 0 : st.iv >= 7 ? 2 
 function quizType(it) {
   const r = S.items[it.id] ? S.items[it.id].reps : 0;
   if (it.kind === 'kana') return r < 2 ? 'k2r' : pick(['type', 'type', 'k2r', 'r2k']);
+  if (it.role === 'hear') return r < 1 ? 'j2e' : pick(['a2e', 'a2e', 'j2e']);
   if (it.kind === 'kanji') return r < 1 ? 'j2e' : r < 3 ? pick(['j2e', 'e2j', 'j2r']) : pick(['rj2e', 'rj2e', 'e2j']);
   if (r < 1) return 'j2e';
   if (r < 3) return pick(['j2e', 'e2j', 're2j']);
@@ -383,7 +403,14 @@ function weakSample(ids, n) {
 
 function startSession(opts = {}) {
   const q = [];
-  if (opts.mode === 'price') {
+  if (opts.mode === 'sit') {
+    const sit = SITS.find((x) => x.id === opts.sit);
+    sit.script.forEach(({ role, id }) => {
+      const st = S.items[id];
+      const qt = role === 'hear' ? (st ? 'a2e' : 'j2e') : (st && st.reps >= 1 ? 're2j' : 'e2j');
+      q.push({ type: 'quiz', id, qt });
+    });
+  } else if (opts.mode === 'price') {
     for (let i = 0; i < 10; i++) q.push({ type: 'price', listen: opts.listen });
   } else if (opts.mode === 'free') {
     weakSample(Object.keys(S.items).filter((id) => ITEMS[id]), 15).forEach((id) => q.push({ type: 'quiz', id }));
@@ -438,6 +465,7 @@ function renderCard() {
     const first = u.items[0] === it.id && u.n;
     box.innerHTML = `
       <div class="tag new">Nuevo · ${esc(u.sec)} · ${esc(u.t)}</div>
+      ${it.role === 'hear' ? '<div class="tag hear">Te lo dirán: basta con entenderlo</div>' : ''}
       ${first ? `<div class="intro">${esc(u.n)}</div>` : ''}
       <div class="info">${itemInfo(it)}</div>
       <button class="audio" data-act="say" data-id="${esc(it.id)}" aria-label="Escuchar">🔊 Escuchar</button>
@@ -483,7 +511,7 @@ function renderCard() {
     (it.kind === 'phrase' && it.kana ? `<div class="kana">${esc(it.kana)}</div>` : '') + (showRo ? `<div class="ro">${esc(it.ro)}</div>` : '');
   else if (type === 'e2j') prompt = `<div class="ask">¿Cómo se dice?</div><div class="es big-es">${esc(it.es)}</div>`;
   else if (type === 'j2r') prompt = `<div class="ask">¿Cómo se lee?</div><div class="jp big">${esc(it.jp)}</div>`;
-  else if (type === 'a2e') prompt = `<div class="ask">Escucha: ¿qué significa?</div><button class="audio big" data-act="say" data-id="${esc(it.id)}">🔊</button>`;
+  else if (type === 'a2e') prompt = `<div class="ask">${it.role === 'hear' ? 'Te dicen esto: ¿qué significa?' : 'Escucha: ¿qué significa?'}</div><button class="audio big" data-act="say" data-id="${esc(it.id)}">🔊</button>`;
 
   const jpOpts = type === 'r2k' || type === 'e2j' || type === 'j2r';
   box.innerHTML = `
@@ -653,6 +681,9 @@ function renderSummary() {
 let TAB = 'hoy';
 let KANA_SCRIPT = 'h';
 let PHRASE_Q = '';
+let FRASES_VIEW = 'sit'; // 'sit' = situaciones, 'all' = todas las frases
+let SIT_OPEN = null;
+try { FRASES_VIEW = localStorage.getItem('nihongo-fview') || 'sit'; } catch (e) { /* nada */ }
 try { TAB = localStorage.getItem('nihongo-tab') || 'hoy'; } catch (e) { /* nada */ }
 
 function tripDays() {
@@ -755,6 +786,47 @@ function renderWeek() {
 }
 
 function renderFrases() {
+  const seg = `<div class="seg fseg">
+      <button class="${FRASES_VIEW === 'sit' ? 'on' : ''}" data-act="fview" data-v="sit">Situaciones</button>
+      <button class="${FRASES_VIEW === 'all' ? 'on' : ''}" data-act="fview" data-v="all">Todas las frases</button>
+    </div>`;
+  if (FRASES_VIEW === 'sit') return seg + (SIT_OPEN ? renderSit(SITS.find((x) => x.id === SIT_OPEN)) : renderSitList());
+  return seg + renderAllPhrases();
+}
+
+function renderSitList() {
+  return `<p class="muted small">Escenas del viaje en el orden en que pasan: lo que te dirán y lo que dirás tú.</p>
+    <div class="sitlist">${SITS.map((s) => {
+      const seen = s.script.filter((l) => S.items[l.id]).length;
+      return `<button class="sitrow" data-act="sit" data-id="${s.id}">
+        <span class="ico" lang="ja" aria-hidden="true">${s.ico}</span>
+        <span class="grow"><b>${esc(s.name)}</b><span class="muted small">${esc(s.d)}</span></span>
+        <span class="muted small">${seen}/${s.script.length}</span></button>`;
+    }).join('')}</div>`;
+}
+
+function renderSit(s) {
+  const line = ({ role, id }) => {
+    const it = ITEMS[id];
+    return `<button class="sline ${role}" data-act="show" data-id="${esc(id)}">
+      <span class="who">${role === 'hear' ? 'Te dirán' : 'Tú dices'}</span>
+      <span class="pj" lang="ja">${esc(it.jp)}</span>
+      ${it.kana && it.kana !== it.jp ? `<span class="pk" lang="ja">${esc(it.kana)}</span>` : ''}
+      <span class="pr">${esc(it.ro)}</span>
+      <span class="pe">${esc(it.es)}</span>
+      ${it.note ? `<span class="sn">${esc(it.note)}</span>` : ''}
+    </button>`;
+  };
+  return `<button class="back" data-act="sit" data-id="">‹ Situaciones</button>
+    <h2 class="sit-h"><span lang="ja" aria-hidden="true">${s.ico}</span> ${esc(s.name)}</h2>
+    <p class="sit-n">${esc(s.n)}</p>
+    <button class="btn primary" data-act="prep" data-id="${s.id}">Preparar esta situación</button>
+    <p class="cta-sub">Un repaso rápido de ${s.script.length} frases antes de entrar. No cambia tu calendario de repasos.</p>
+    <div class="script">${s.script.map(line).join('')}</div>
+    <p class="muted small center">Toca una frase para oírla y verla en grande.</p>`;
+}
+
+function renderAllPhrases() {
   const q = PHRASE_Q.trim().toLowerCase();
   const units = PATH_OK.map((u) => UNITS[u]).filter((u) => u.sec !== 'Hiragana' && u.sec !== 'Katakana');
   const cats = [];
@@ -843,7 +915,7 @@ function renderAjustes() {
     </section>
     <section class="block"><h3>Zona peligrosa</h3>
       <button class="btn danger" data-act="reset">Borrar todo el progreso</button></section>
-    <p class="muted center small">日本語 · v5</p>`;
+    <p class="muted center small">日本語 · v6</p>`;
 }
 
 const isStandalone = () => window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
@@ -854,7 +926,7 @@ function render() {
   $('#title').textContent = titles[TAB];
   $('#view').innerHTML = views[TAB]();
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === TAB));
-  if (TAB === 'frases') {
+  if (TAB === 'frases' && $('#q')) {
     const q = $('#q');
     q.addEventListener('input', () => {
       PHRASE_Q = q.value;
@@ -903,6 +975,12 @@ document.addEventListener('click', (e) => {
       if (!SES || SES.i >= SES.q.length || confirm('¿Salir de la sesión? Lo que ya has respondido queda guardado.')) endSession();
       break;
     case 'script': KANA_SCRIPT = b.dataset.s; render(); break;
+    case 'fview':
+      FRASES_VIEW = b.dataset.v; SIT_OPEN = null;
+      try { localStorage.setItem('nihongo-fview', FRASES_VIEW); } catch (err) { /* nada */ }
+      render(); window.scrollTo(0, 0); break;
+    case 'sit': SIT_OPEN = b.dataset.id || null; render(); window.scrollTo(0, 0); break;
+    case 'prep': startSession({ mode: 'sit', sit: b.dataset.id }); break;
     case 'testvoice': speak('こんにちは。日本へようこそ。', 0.9); break;
     case 'export': doExport(); break;
     case 'import': doImport(); break;
